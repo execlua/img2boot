@@ -1,4 +1,4 @@
-// Video player: decodes baseline 4:2:0 JPEG frames from RAM, scales them to fit
+// Video player: decodes baseline 4:2:0 JPEG frames from RAM, scales them
 // and shows them on time, looping forever. Late frames are skipped.
 #include "kernel.h"
 #define _MM_MALLOC_H_INCLUDED 1    // would drag in the hosted <stdlib.h>
@@ -72,6 +72,7 @@ struct Plane { u8* px; u32 stride, w, h; };
 static Huffman* huff;         // DC0, DC1, AC0, AC1
 static u16 quant[4][64];
 static Plane plane[3];
+static Plane shown[3];        // the part of each plane that is on screen
 static const u8 kZigzag[64] = {
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
     35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
@@ -371,8 +372,7 @@ static void show(const Rect& r) {
             u8* out = (u8*)bgrx;
             for (u32 x = 0; x < r.w; x++) {
                 u32 c = bgrx[x], red = c >> 16 & 255, green = c >> 8 & 255, blue = c & 255;
-                u32 px = (red >> (8 - mi.rs)) << mi.rp | (green >> (8 - mi.gs)) << mi.gp | (blue >> (8 - mi.bs)) << mi.bp;
-                for (u32 i = 0; i < bytes; i++) *out++ = px >> (8 * i);
+                out = put(out, pixel(red, green, blue), bytes);
             }
         }
         memcpy((u8*)mi.fb + (r.y + y) * mi.pitch + r.x * bytes, bgrx, r.w * bytes);
@@ -407,16 +407,20 @@ void play(const ImageHeader& hdr, const u8* data) {
     u32 mcu_w = (hdr.width + 15) / 16, mcu_h = (hdr.height + 15) / 16;
     huff = (Huffman*)alloc(4 * sizeof(Huffman));
     memset(huff, 0, 4 * sizeof(Huffman));
-    Rect r = fit(hdr.width, hdr.height);
+    auto [src, r] = place(hdr.width, hdr.height, hdr.scale);
+    src.x &= ~1u;             // colour is stored at half resolution
+    src.y &= ~1u;
     for (int i = 0; i < 3; i++) {
         u32 size = i ? 8 : 16, halve = i ? 1 : 0;
         plane[i] = {(u8*)alloc(mcu_w * mcu_h * size * size), mcu_w * size,
                     (hdr.width + halve) >> halve, (hdr.height + halve) >> halve};
-        scale[i].init(&plane[i], r.w, r.h);
+        shown[i] = {plane[i].px + (src.y >> halve) * plane[i].stride + (src.x >> halve), plane[i].stride,
+                    (src.w + halve) >> halve, (src.h + halve) >> halve};
+        scale[i].init(&shown[i], r.w, r.h);
     }
     bgrx = (u32*)alloc((r.w + 8) * 4);
     speed_up_framebuffer();
-    clear_bars(r);
+    draw_bars(r, hdr.bars);
 
     const u32* index = (const u32*)(data + hdr.index);
     u32 period = muldiv(ticks_per_ms(), hdr.period_ns, 1000000);

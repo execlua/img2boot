@@ -4,7 +4,8 @@ Turn any image or video into a bootable disk image. No operating system: the PC 
 
 ![A video booting and playing in QEMU](docs/video.gif)
 
-- Scales to fit the screen without stretching, with black bars where needed
+- Fits the screen without stretching, or fills, stretches or centers if you prefer
+- Rotates, crops, and removes black bars that are part of the video
 - Uses the monitor's native resolution when the graphics BIOS offers it, up to 4K
 - Plays videos and GIFs in a loop, with uncompressed sound
 - 512-byte boot sector in NASM, plus a small freestanding C++ kernel
@@ -41,6 +42,8 @@ winget install SoftwareFreedomConservancy.QEMU
 ./img2boot photo.png --run              # make photo.img and boot it in QEMU
 ./img2boot photo.png -o out.img         # choose the output name
 ./img2boot video.mp4 --res 1366x768     # pick the screen resolution
+./img2boot video.mp4 --scale fill       # no bars, cut off what sticks out
+./img2boot video.mp4 --crop auto        # remove black bars from the video itself
 ```
 
 On Windows, open a terminal in the unpacked folder and use `.\img2boot.exe` instead of `./img2boot`.
@@ -48,8 +51,17 @@ On Windows, open a terminal in the unpacked folder and use `.\img2boot.exe` inst
 | Option | Meaning |
 | --- | --- |
 | `-o FILE` | Output file. Default: the input name with `.img`, in the current folder |
-| `--res WxH` | Aim for this screen resolution instead of asking the monitor. Videos are also shrunk to fit it (default: 1920x1080) |
+| `--res WxH` | Aim for this screen resolution instead of asking the monitor. Videos are also shrunk to suit it (default: 1920x1080) |
 | `--run` | Boot the result in QEMU |
+| `--scale fit` | Show the whole picture, with bars where needed (default) |
+| `--scale fill` | No bars. Cuts off what sticks out |
+| `--scale stretch` | No bars, whole picture, but the shape is distorted |
+| `--scale center` | Original size, no scaling |
+| `--rotate DEG` | Turn clockwise by 90, 180 or 270. Happens before cropping |
+| `--crop auto` | Cut off black bars that are part of the picture |
+| `--crop WxH` | Keep an area of this size from the middle |
+| `--crop WxH+X+Y` | Keep an area starting X pixels from the left and Y from the top |
+| `--bars RRGGBB` | Colour of the bars, for example `ff8800` (default: black) |
 
 Tested with PNG, JPG, BMP, WebP, GIF, AVIF, HEIC, SVG, TIFF, MP4 and MKV. Most other formats ImageMagick or ffmpeg can read should work too.
 

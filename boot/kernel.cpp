@@ -1,5 +1,5 @@
 // Stage 2 kernel: load the full image into RAM, pick the best screen mode,
-// then draw it scaled to fit, centred, with black bars. Video is in video.cpp.
+// then draw it scaled the way the header asks for. Video is in video.cpp.
 #include "kernel.h"
 
 struct __attribute__((packed)) Regs {
@@ -252,44 +252,56 @@ Span* make_spans(u32 src, u32 dst, u32& most) {
     return spans;
 }
 
-Rect fit(u32 iw, u32 ih) {
-    u32 sw = mi.w, sh = mi.h, dw, dh;
-    if (iw * sh >= ih * sw) dw = sw, dh = (ih * sw + iw / 2) / iw;   // bars top/bottom
-    else                    dh = sh, dw = (iw * sh + ih / 2) / ih;   // bars left/right
-    dw = max(dw, 1);
-    dh = max(dh, 1);
-    return {(sw - dw) / 2, (sh - dh) / 2, dw, dh};
+View place(u32 iw, u32 ih, ScaleMode mode) {
+    u32 sw = mi.w, sh = mi.h;
+    Rect src{0, 0, iw, ih}, dst{0, 0, sw, sh};
+    bool wide = iw * sh >= ih * sw;                                 // wider than the screen?
+    if (mode == kFit) {
+        if (wide) dst.h = max((ih * sw + iw / 2) / iw, 1);          // bars top/bottom
+        else      dst.w = max((iw * sh + ih / 2) / ih, 1);          // bars left/right
+    } else if (mode == kFill) {
+        if (wide) src.w = max((ih * sw + sh / 2) / sh, 1);          // cut left/right
+        else      src.h = max((iw * sh + sw / 2) / sw, 1);          // cut top/bottom
+    } else if (mode == kCenter) {
+        src.w = dst.w = min(iw, sw);
+        src.h = dst.h = min(ih, sh);
+    }
+    src.x = (iw - src.w) / 2;
+    src.y = (ih - src.h) / 2;
+    dst.x = (sw - dst.w) / 2;
+    dst.y = (sh - dst.h) / 2;
+    return {src, dst};
 }
-void clear_bars(const Rect& r) {
-    u32 bytes = (mi.bpp + 7) / 8;
+void draw_bars(const Rect& r, u32 rgb) {
+    u32 bytes = (mi.bpp + 7) / 8, px = pixel(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255);
     for (u32 y = 0; y < mi.h; y++) {
         u8* row = (u8*)mi.fb + y * mi.pitch;
-        if (y < r.y || y >= r.y + r.h) memset(row, 0, mi.w * bytes);
-        else {
-            memset(row, 0, r.x * bytes);
-            memset(row + (r.x + r.w) * bytes, 0, (mi.w - r.x - r.w) * bytes);
+        bool beside = y >= r.y && y < r.y + r.h;
+        for (u32 x = 0; x < mi.w; x++) {
+            if (beside && x == r.x) x += r.w;
+            if (x < mi.w) put(row + x * bytes, px, bytes);
         }
     }
 }
 
-static void draw(const u8* img, u32 iw, u32 ih) {
-    const auto [ox, oy, dw, dh] = fit(iw, ih);
-    u32 sw = mi.w;
+static void draw(const ImageHeader& hdr, const u8* img) {
+    const auto [src, dst] = place(hdr.width, hdr.height, hdr.scale);
+    u32 dw = dst.w, dh = dst.h, stride = hdr.width * 3;
+    img += src.y * stride + src.x * 3;
 
     u32 bytes = (mi.bpp + 7) / 8, most_x, most_y;
-    Span* sx = make_spans(iw, dw, most_x);
-    Span* sy = make_spans(ih, dh, most_y);
+    Span* sx = make_spans(src.w, dw, most_x);
+    Span* sy = make_spans(src.h, dh, most_y);
     // Ring of horizontally scaled rows, enough for one output row.
     u32 row_len = dw * 3;
     u16* ring = (u16*)alloc(most_y * row_len * 2);
     u32* tag = (u32*)alloc(most_y * 4);
     memset(tag, 0xFF, most_y * 4);
     u32* acc = (u32*)alloc(row_len * 4);
-    u8* line = (u8*)alloc(sw * bytes + 4);
-    memset(line, 0, sw * bytes + 4);
+    u8* line = (u8*)alloc(dw * bytes);
 
     u8* fb = (u8*)mi.fb;
-    clear_bars({ox, oy, dw, dh});
+    draw_bars(dst, hdr.bars);
 
     for (u32 y = 0; y < dh; y++) {
         const Span& v = sy[y];
@@ -299,7 +311,7 @@ static void draw(const u8* img, u32 iw, u32 ih) {
             u16* row = ring + slot * row_len;
             if (tag[slot] != src_y) {
                 tag[slot] = src_y;
-                const u8* in = img + src_y * iw * 3;
+                const u8* in = img + src_y * stride;
                 for (u32 x = 0; x < dw; x++) {
                     const Span& h = sx[x];
                     const u8* p = in + h.start * 3;
@@ -314,13 +326,10 @@ static void draw(const u8* img, u32 iw, u32 ih) {
             u32 w = v.weight[k];
             for (u32 i = 0; i < row_len; i++) acc[i] += w * row[i];
         }
-        u8* out = line + ox * bytes;
-        for (u32 x = 0; x < dw; x++, out += bytes) {
-            u32 r = acc[x * 3] >> 22, g = acc[x * 3 + 1] >> 22, b = acc[x * 3 + 2] >> 22;
-            u32 px = (r >> (8 - mi.rs)) << mi.rp | (g >> (8 - mi.gs)) << mi.gp | (b >> (8 - mi.bs)) << mi.bp;
-            for (u32 i = 0; i < bytes; i++) out[i] = px >> (8 * i);
-        }
-        memcpy(fb + (oy + y) * mi.pitch, line, sw * bytes);
+        u8* out = line;
+        for (u32 x = 0; x < dw; x++)
+            out = put(out, pixel(acc[x * 3] >> 22, acc[x * 3 + 1] >> 22, acc[x * 3 + 2] >> 22), bytes);
+        memcpy(fb + (dst.y + y) * mi.pitch + dst.x * bytes, line, dw * bytes);
     }
 }
 
@@ -335,5 +344,5 @@ extern "C" void kmain(u32 drive) {
     load(drive, hdr.lba, hdr.sectors, img);
     set_best_mode(hdr.res_w, hdr.res_h);
     if (hdr.frames) play(hdr, img);
-    draw(img, hdr.width, hdr.height);
+    draw(hdr, img);
 }

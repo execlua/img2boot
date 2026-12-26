@@ -4,6 +4,13 @@
 
 constexpr uint32_t kMagic = 0x42474D49;  // "IMGB"
 
+enum ScaleMode : uint32_t {
+    kFit,       // whole picture visible, bars where needed
+    kFill,      // no bars, edges cut off where needed
+    kStretch,   // no bars, whole picture, shape distorted
+    kCenter,    // original size
+};
+
 struct ImageHeader {
     uint32_t magic;
     uint32_t width, height;
@@ -17,4 +24,6 @@ struct ImageHeader {
     uint32_t audio;           // byte position of 16-bit stereo sound, 128-byte aligned
     uint32_t audio_samples;   // as long as the video; 0 = silent
     uint32_t audio_rate;      // 44100 or 48000
+    ScaleMode scale;
+    uint32_t bars;            // colour around the picture, 0xRRGGBB
 };

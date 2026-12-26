@@ -14,14 +14,19 @@ def ffmpeg(*args):
     return subprocess.run(["ffmpeg", "-v", "error", "-y", *args], check=True, stdout=subprocess.PIPE).stdout
 
 
-def pack(name, **kw):
-    subprocess.run([exe, name, "-o", "out put.img"], check=True, **kw)
+def pack(name, *options, **kw):
+    subprocess.run([exe, name, "-o", "out put.img", *options], check=True, **kw)
     data = open("out put.img", "rb").read()
     assert data[510:512] == b"\x55\xaa" and len(data) % (1 << 20) == 0
     return struct.unpack("<13I", data[512:564]), data[1 << 20:]
 
 
 failed = []
+
+
+def header_end():
+    """The scale mode and bar colour, the last two header fields."""
+    return open("out put.img", "rb").read()[512 + 52:512 + 60]
 
 
 def check(label, ok):
@@ -55,6 +60,14 @@ frames, _, index, at, samples, rate = hdr[7:13]
 offsets = struct.unpack(f"<{frames + 1}I", data[index:index + 4 * frames + 4])
 check("video frames", frames == 120 and all(data[a:a + 2] == b"\xff\xd8" and data[b - 2:b] == b"\xff\xd9" for a, b in zip(offsets, offsets[1:])))
 check("lossless sound", rate == 48000 and samples == 192000 and data[at:at + samples * 4] == sound)
+
+hdr, data = pack(name, "--rotate", "180", "--crop", "100x50+20+30", "--scale", "stretch", "--bars", "ff8800", env=no_tools)
+rows = [want[(799 - y) * 1800:(800 - y) * 1800] for y in range(30, 80)]
+turned = b"".join(bytes(c for x in range(20, 120) for c in row[(599 - x) * 3:(600 - x) * 3]) for row in rows)
+check("rotate, crop, scale and bars options", hdr[1:3] == (100, 50) and data[:15000] == turned and struct.unpack("<2I", header_end()) == (2, 0xFF8800))
+ffmpeg("-i", "v.mkv", "-vf", "pad=640:480:0:60", "-c:a", "copy", "bars.mkv")
+hdr, data = pack("bars.mkv", "--crop", "auto")
+check("automatic crop of a video", hdr[1:3] == (640, 360))
 
 check("missing file is an error", subprocess.run([exe, "nope.png"]).returncode == 1)
 check("video without ffmpeg is an error", subprocess.run([exe, "v.mkv", "-o", "x.img"], env=no_tools).returncode == 1 and not os.path.exists("x.img"))

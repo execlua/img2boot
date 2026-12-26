@@ -23,8 +23,18 @@ constexpr u32 kOne = 1 << 14;
 Span* make_spans(u32 src, u32 dst, u32& most);
 
 struct Rect { u32 x, y, w, h; };
-Rect fit(u32 iw, u32 ih);          // largest centred, unstretched area on screen
-void clear_bars(const Rect& r);
+struct View { Rect src, dst; };      // which part of the picture goes where on screen
+View place(u32 iw, u32 ih, ScaleMode mode);
+void draw_bars(const Rect& r, u32 rgb);   // everything on screen except r
+
+// Colour in the screen's own pixel format.
+static inline u32 pixel(u32 r, u32 g, u32 b) {
+    return (r >> (8 - mi.rs)) << mi.rp | (g >> (8 - mi.gs)) << mi.gp | (b >> (8 - mi.bs)) << mi.bp;
+}
+static inline u8* put(u8* out, u32 px, u32 bytes) {
+    for (u32 i = 0; i < bytes; i++) *out++ = px >> (8 * i);
+    return out;
+}
 
 extern "C" void* memcpy(void* d, const void* s, unsigned long n);
 extern "C" void* memset(void* d, int v, unsigned long n);
