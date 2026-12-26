@@ -93,13 +93,7 @@ Open the `.img` in [Rufus](https://rufus.ie) and write it in DD mode if it asks.
 
 Boot from the stick in legacy BIOS (CSM) mode with Secure Boot off.
 
-### Known to work on
-
-| PC | Result |
-| --- | --- |
-| ASUS X54C (Intel Core i3-2350M, 4 GB RAM), booted from USB | Video and sound work |
-
-Tried it on another PC? Open an issue and say how it went.
+Tested on an ASUS X54C: images, video and sound all worked.
 
 ## Limits
 
