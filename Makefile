@@ -3,17 +3,18 @@ CXX    ?= g++
 KFLAGS := -m32 -march=i686 -O2 -std=c++20 -Wall -Wextra -ffreestanding -fno-pic -fno-pie \
           -fno-stack-protector -fno-exceptions -fno-rtti -fno-asynchronous-unwind-tables \
           -fno-threadsafe-statics -fcf-protection=none  --param=min-pagesize=0
-APP    := src/main.cpp src/platform.h boot/header.h build/boot.bin build/kernel.bin
+SRC    := src/main.cpp src/options.cpp src/menu.cpp
+APP    := $(SRC) src/options.h src/platform.h boot/header.h build/boot.bin build/kernel.bin
 AFLAGS := -O2 -std=c++20 -Wall -Wextra
 MINGW  ?= x86_64-w64-mingw32-
 
 img2boot: $(APP) src/platform_linux.cpp
-	$(CXX) $(AFLAGS) src/main.cpp src/platform_linux.cpp -o $@ $(LDFLAGS)
+	$(CXX) $(AFLAGS) $(SRC) src/platform_linux.cpp -o $@ $(LDFLAGS)
 
 # Cross-compiled: needs mingw-w64-gcc. The result has no DLLs to ship.
 img2boot.exe: $(APP) src/platform_windows.cpp src/windows.rc src/windows.manifest
 	$(MINGW)windres src/windows.rc build/windows.o
-	$(MINGW)g++ $(AFLAGS) src/main.cpp src/platform_windows.cpp build/windows.o -o $@ -static -s -lole32 -loleaut32 -lwindowscodecs -luuid -lwinmm
+	$(MINGW)g++ $(AFLAGS) $(SRC) src/platform_windows.cpp build/windows.o -o $@ -static -s -lole32 -loleaut32 -lwindowscodecs -luuid -lwinmm
 
 build/boot.bin: boot/boot.asm build/kernel.bin
 	nasm -f bin -DKERNEL_SECTORS=$$(( ($$(stat -c %s build/kernel.bin) + 511) / 512 )) $< -o $@

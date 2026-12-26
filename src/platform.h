@@ -27,6 +27,9 @@ bool system_image(const std::string& file, std::vector<char>& rgb, uint32_t& w, 
 std::vector<std::string> magick_names();
 bool prefer_ffmpeg();         // try ffmpeg before ImageMagick for still images?
 
+void setup_console();
+bool read_line(std::string& line);   // from the keyboard; false at the end of input
+
 std::string qemu_program();
 std::string qemu_accel();
 std::string qemu_audio();     // sound backend, or "none"

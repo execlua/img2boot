@@ -39,6 +39,7 @@ winget install SoftwareFreedomConservancy.QEMU
 ## Usage
 
 ```bash
+./img2boot --menu                       # ask for everything step by step
 ./img2boot photo.png --run              # make photo.img and boot it in QEMU
 ./img2boot photo.png -o out.img         # choose the output name
 ./img2boot video.mp4 --res 1366x768     # pick the screen resolution
@@ -50,6 +51,7 @@ On Windows, open a terminal in the unpacked folder and use `.\img2boot.exe` inst
 
 | Option | Meaning |
 | --- | --- |
+| `--menu` | Lists the images and videos in the current folder, then asks for the scaling and other settings |
 | `-o FILE` | Output file. Default: the input name with `.img`, in the current folder |
 | `--res WxH` | Aim for this screen resolution instead of asking the monitor. Videos are also shrunk to suit it (default: 1920x1080) |
 | `--run` | Boot the result in QEMU |

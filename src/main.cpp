@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../boot/header.h"
+#include "options.h"
 #include "platform.h"
 
 namespace fs = std::filesystem;
@@ -33,7 +34,9 @@ constexpr size_t kMaxSide = 32767;
 constexpr size_t kMaxData = size_t(3) << 30;  // must fit in 32-bit memory
 
 static void usage(FILE* f) {
-    fputs("usage: img2boot IMAGE_OR_VIDEO [options]\n\n"
+    fputs("usage: img2boot IMAGE_OR_VIDEO [options]\n"
+          "       img2boot --menu\n\n"
+          "  --menu         ask for everything step by step\n"
           "  -o FILE        output file (default: input name with .img)\n"
           "  --run          boot the result in QEMU (at 1920x1080 unless --res is given)\n"
           "  --res WxH      force a screen resolution instead of asking the monitor\n"
@@ -49,14 +52,6 @@ static void usage(FILE* f) {
           "  --crop WxH+X+Y keep a WxH area starting X from the left, Y from the top\n"
           "  --bars RRGGBB  colour of the bars (default: 000000)\n", f);
 }
-
-// Changes made to the picture itself before it is packed: rotate, then crop.
-struct Edit {
-    unsigned rotate = 0;      // degrees clockwise
-    bool auto_crop = false;
-    unsigned w = 0, h = 0;    // crop size, 0 = keep everything
-    int x = -1, y = -1;       // -1 = centred
-};
 
 static std::vector<char> rotate(const std::vector<char>& in, uint32_t& w, uint32_t& h, unsigned degrees) {
     if (!degrees) return in;
@@ -328,77 +323,22 @@ static std::vector<char> read_image(const std::string& in, uint32_t& w, uint32_t
 }
 
 int main(int argc, char** argv) try {
-    std::string in, out;
-    unsigned res_w = 0, res_h = 0;
-    bool run = false;
-    ScaleMode scale = kFit;
-    unsigned bars = 0;
-    Edit edit;
-    for (int i = 1; i < argc; i++) {
-        std::string a = argv[i];
-        auto value = [&] {
-            if (++i >= argc) throw std::runtime_error(a + " needs a value");
-            return argv[i];
-        };
-        if (a == "-h" || a == "--help") return usage(stdout), 0;
-        else if (a == "-o") out = value();
-        else if (a == "--run") run = true;
-        else if (a == "--res") {
-            char extra;
-            if (sscanf(value(), "%ux%u%c", &res_w, &res_h, &extra) != 2 ||
-                !res_w || !res_h || res_w > 16384 || res_h > 16384)
-                throw std::runtime_error("--res wants something like 1920x1080");
-        }
-        else if (a == "--scale") {
-            static const char* const names[] = {"fit", "fill", "stretch", "center"};
-            auto it = std::find(std::begin(names), std::end(names), std::string(value()));
-            if (it == std::end(names)) throw std::runtime_error("--scale wants fit, fill, stretch or center");
-            scale = ScaleMode(it - names);
-        }
-        else if (a == "--rotate") {
-            std::string d = value();
-            if (d != "0" && d != "90" && d != "180" && d != "270") throw std::runtime_error("--rotate wants 90, 180 or 270");
-            edit.rotate = std::stoi(d);
-        }
-        else if (a == "--crop") {
-            std::string area = value();
-            Edit e;
-            char extra;
-            int n = sscanf(area.c_str(), "%5ux%5u+%5d+%5d%c", &e.w, &e.h, &e.x, &e.y, &extra);
-            bool plain = area.find_first_not_of("0123456789x+") == std::string::npos;
-            bool centred = n == 2 && area.find('+') == std::string::npos;
-            e.auto_crop = area == "auto";
-            if (!e.auto_crop && !(plain && e.w && e.h && (centred || n == 4)))
-                throw std::runtime_error("--crop wants auto, WxH or WxH+X+Y");
-            e.rotate = edit.rotate;
-            edit = e;
-        }
-        else if (a == "--bars") {
-            std::string c = value();
-            if (!c.empty() && c[0] == '#') c.erase(0, 1);
-            if (c.size() != 6 || c.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
-                throw std::runtime_error("--bars wants a colour like ff8800");
-            bars = std::stoul(c, nullptr, 16);
-        }
-        else if (a.size() > 1 && a[0] == '-') throw std::runtime_error("unknown option " + a);
-        else if (in.empty()) in = a;
-        else throw std::runtime_error("only one image at a time");
-    }
-    if (in.empty()) return usage(stderr), 2;
-    if (!fs::is_regular_file(in)) throw std::runtime_error("no such file: " + in);
-    if (out.empty()) out = fs::path(in).stem().string() + ".img";
-    if (fs::exists(out)) {
-        if (!fs::is_regular_file(out)) throw std::runtime_error(out + " is not a regular file; write a .img, then use dd");
-        if (fs::equivalent(in, out)) throw std::runtime_error("output would overwrite the input");
-    }
+    setup_console();
+    Options o = parse({argv + 1, argv + argc});
+    if (o.help) return usage(stdout), 0;
+    if (o.menu && !ask_everything(o)) return puts("Nothing was made."), 0;
+    if (o.in.empty()) return usage(stderr), 2;
+    check_files(o);
+    const std::string in = o.in, out = output_name(o);
+    Edit edit = o.edit;
 
     ImageHeader hdr{};
-    hdr.scale = scale;
-    hdr.bars = bars;
+    hdr.scale = o.scale;
+    hdr.bars = o.bars;
     hdr.magic = kMagic;
     hdr.lba = kPixelLba;
-    hdr.res_w = res_w;
-    hdr.res_h = res_h;
+    hdr.res_w = o.res_w;
+    hdr.res_h = o.res_h;
 
     // Disk layout: boot sector | header | kernel | ... | image or video at 1 MiB
     // Built next to the output and renamed, so a failure never leaves a broken .img.
@@ -444,13 +384,15 @@ int main(int argc, char** argv) try {
     if (hdr.audio_samples) printf("%.4g kHz sound, ", hdr.audio_rate / 1e3);
     printf("%zu MiB\n", total >> 20);
 
-    if (run) {
+    if (o.menu) printf("\nFinished: %s\n", fs::absolute(out).lexically_normal().string().c_str());
+
+    if (o.run) {
         fflush(stdout);
         std::string drive = "if=virtio,format=raw,snapshot=on,file=";
         for (char c : out) drive += c == ',' ? ",," : std::string(1, c);
         // 30 Hz: at higher rates QEMU's fake 4K monitor leaves its size out of the EDID.
-        std::string vga = "VGA,vgamem_mb=64,refresh_rate=30000,xres=" + std::to_string(res_w ? res_w : 1920) +
-                          ",yres=" + std::to_string(res_h ? res_h : 1080);
+        std::string vga = "VGA,vgamem_mb=64,refresh_rate=30000,xres=" + std::to_string(o.res_w ? o.res_w : 1920) +
+                          ",yres=" + std::to_string(o.res_h ? o.res_h : 1080);
         std::string mem = std::to_string(std::min<size_t>(3072, 256 + (bytes >> 20) * 5 / 4)) + "M";
         std::vector<std::string> cmd{qemu_program(), "-accel", qemu_accel(), "-m", mem, "-vga", "none",
                                      "-device", vga, "-drive", drive};

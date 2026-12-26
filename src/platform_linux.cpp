@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <iostream>
 #include <stdexcept>
 
 #include <sys/wait.h>
@@ -60,6 +61,9 @@ int run_program(std::vector<std::string> args) {
 bool system_image(const std::string&, std::vector<char>&, uint32_t&, uint32_t&) { return false; }
 std::vector<std::string> magick_names() { return {"magick", "convert"}; }
 bool prefer_ffmpeg() { return false; }
+
+void setup_console() {}
+bool read_line(std::string& line) { return bool(std::getline(std::cin, line)); }
 
 std::string qemu_program() { return "qemu-system-x86_64"; }
 std::string qemu_accel() { return access("/dev/kvm", R_OK | W_OK) == 0 ? "kvm" : "tcg"; }

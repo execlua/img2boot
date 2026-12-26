@@ -2,6 +2,7 @@
 #include "platform.h"
 
 #include <filesystem>
+#include <iostream>
 #include <stdexcept>
 
 #include <windows.h>
@@ -147,6 +148,20 @@ bool system_image(const std::string& file, std::vector<char>& rgb, uint32_t& w, 
 }
 std::vector<std::string> magick_names() { return {"magick"}; }   // "convert" is a disk tool here
 bool prefer_ffmpeg() { return true; }   // ImageMagick for Windows gets YCbCr TIFFs wrong
+
+void setup_console() { SetConsoleOutputCP(CP_UTF8); }
+
+// Consoles only deliver accents reliably as UTF-16.
+bool read_line(std::string& line) {
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode, got;
+    if (!GetConsoleMode(in, &mode)) return bool(std::getline(std::cin, line));
+    wchar_t text[4096];
+    if (!ReadConsoleW(in, text, 4096, &got, nullptr) || !got || text[0] == 26) return false;   // 26 = Ctrl+Z
+    line.resize(got * 3);
+    line.resize(WideCharToMultiByte(CP_UTF8, 0, text, int(got), line.data(), int(line.size()), nullptr, nullptr));
+    return true;
+}
 
 std::string qemu_program() {
     char found[MAX_PATH];

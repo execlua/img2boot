@@ -69,6 +69,13 @@ ffmpeg("-i", "v.mkv", "-vf", "pad=640:480:0:60", "-c:a", "copy", "bars.mkv")
 hdr, data = pack("bars.mkv", "--crop", "auto")
 check("automatic crop of a video", hdr[1:3] == (640, 360))
 
+os.mkdir("menu")
+os.replace(name, "menu/" + name)
+menu = subprocess.run([exe, "--menu"], input="1\noops\n2\n1\nfrom menu\n4\n90\n\n".encode(), stdout=subprocess.PIPE, cwd="menu", env=no_tools)
+made = open("menu/from menu.img", "rb").read()
+check("menu", menu.returncode == 0 and name in menu.stdout.decode() and b"Finished: " in menu.stdout
+      and struct.unpack("<2I", made[516:524]) == (800, 600) and struct.unpack("<I", made[564:568]) == (1,))
+
 check("missing file is an error", subprocess.run([exe, "nope.png"]).returncode == 1)
 check("video without ffmpeg is an error", subprocess.run([exe, "v.mkv", "-o", "x.img"], env=no_tools).returncode == 1 and not os.path.exists("x.img"))
 
