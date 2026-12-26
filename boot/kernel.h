@@ -4,6 +4,7 @@
 
 typedef uint8_t u8;
 typedef uint16_t u16;
+typedef int16_t s16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 
@@ -40,6 +41,14 @@ static inline u32 muldiv(u32 a, u32 b, u32 c) {
 }
 static inline u32 min(u32 a, u32 b) { return a < b ? a : b; }
 static inline u32 max(u32 a, u32 b) { return a > b ? a : b; }
+
+static inline u64 rdtsc() { u64 t; asm volatile("rdtsc" : "=A"(t)); return t; }
+u32 ticks_per_ms();                // rdtsc speed
+
+// Sound. Positions and lengths are in stereo samples; playback loops.
+bool sound_start(const u8* pcm, u32 samples, u32 hz);
+u32 sound_position();
+u32 sound_length();
 
 void check_video_cpu();
 [[noreturn]] void play(const ImageHeader& hdr, const u8* data);

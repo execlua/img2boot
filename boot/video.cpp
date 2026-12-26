@@ -4,13 +4,10 @@
 #define _MM_MALLOC_H_INCLUDED 1    // would drag in the hosted <stdlib.h>
 #include <emmintrin.h>
 
-typedef int16_t s16;
-
 static void cpuid(u32 leaf, u32& a, u32& d) {
     u32 b, c;
     asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "0"(leaf), "2"(0));
 }
-static u64 rdtsc() { u64 t; asm volatile("rdtsc" : "=A"(t)); return t; }
 
 void check_video_cpu() {
     u32 a, d;
@@ -45,7 +42,9 @@ static void speed_up_framebuffer() {
 }
 
 // CPU timestamp ticks per millisecond, measured against the PC's timer chip.
-static u32 ticks_per_ms() {
+u32 ticks_per_ms() {
+    static u32 known;
+    if (known) return known;
     constexpr u32 count = 59659;                                // 50 ms at 1.193182 MHz
     u8 port = inb(0x61) & ~3;
     outb(0x61, port);
@@ -57,7 +56,7 @@ static u32 ticks_per_ms() {
     while (!(inb(0x61) & 0x20)) {}
     u32 ticks = rdtsc() - start;
     outb(0x61, port);
-    return max(ticks / 50, 1);
+    return known = max(ticks / 50, 1);
 }
 
 // ---- JPEG -----------------------------------------------------------------
@@ -380,6 +379,30 @@ static void show(const Rect& r) {
     }
 }
 
+// Which frame should be on screen now? Follows the sound card when there is one,
+// so sound and picture cannot drift apart, and the CPU's clock otherwise.
+struct Clock {
+    u32 frames, period, frame = 0;
+    bool sound;
+    u32 last_pos = 0;
+    u64 due, moved;
+
+    u32 now() {
+        u64 t = rdtsc();
+        if (sound) {
+            u32 pos = sound_position();
+            if (pos != last_pos) last_pos = pos, moved = t;
+            if (t - moved < (u64)ticks_per_ms() * 300) {
+                due = t + period;
+                return frame = min(muldiv(pos, frames, sound_length()), frames - 1);
+            }
+            sound = false;    // the card got stuck: carry on without it
+        }
+        for (; t >= due; due += period) frame = (frame + 1) % frames;
+        return frame;
+    }
+};
+
 void play(const ImageHeader& hdr, const u8* data) {
     u32 mcu_w = (hdr.width + 15) / 16, mcu_h = (hdr.height + 15) / 16;
     huff = (Huffman*)alloc(4 * sizeof(Huffman));
@@ -397,13 +420,15 @@ void play(const ImageHeader& hdr, const u8* data) {
 
     const u32* index = (const u32*)(data + hdr.index);
     u32 period = muldiv(ticks_per_ms(), hdr.period_ns, 1000000);
-    u64 due = rdtsc();
+    bool sound = hdr.audio_samples && sound_start(data + hdr.audio, hdr.audio_samples, hdr.audio_rate);
+    u64 t = rdtsc();
+    Clock clock{hdr.frames, period, 0, sound, 0, t + period, t};
     for (u32 n = 0;;) {
         decode(data + index[n], data + index[n + 1]);
+        u32 late;             // frames past n; the upper half means n is still to come
+        while ((late = (clock.now() + hdr.frames - n) % hdr.frames) >= (hdr.frames + 1) / 2) _mm_pause();
         show(r);
-        n = (n + 1) % hdr.frames;
-        due += period;
-        while (rdtsc() < due) _mm_pause();
-        while (rdtsc() >= due + period) due += period, n = (n + 1) % hdr.frames;
+        late = (clock.now() + hdr.frames - n) % hdr.frames;
+        n = (n + (late && late < (hdr.frames + 1) / 2 ? late : 1)) % hdr.frames;
     }
 }

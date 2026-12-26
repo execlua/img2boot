@@ -3,11 +3,17 @@ CXX    ?= g++
 KFLAGS := -m32 -march=i686 -O2 -std=c++20 -Wall -Wextra -ffreestanding -fno-pic -fno-pie \
           -fno-stack-protector -fno-exceptions -fno-rtti -fno-asynchronous-unwind-tables \
           -fno-threadsafe-statics -fcf-protection=none  --param=min-pagesize=0
-MAGICK_CFLAGS := $(shell pkg-config --cflags Magick++)
-MAGICK_LIBS   := $(shell pkg-config --libs Magick++)
+APP    := src/main.cpp src/platform.h boot/header.h build/boot.bin build/kernel.bin
+AFLAGS := -O2 -std=c++20 -Wall -Wextra
+MINGW  ?= x86_64-w64-mingw32-
 
-img2boot: src/main.cpp boot/header.h build/boot.bin build/kernel.bin
-	$(CXX) -O2 -std=c++20 -Wall -Wextra $(MAGICK_CFLAGS) src/main.cpp -o $@ $(MAGICK_LIBS)
+img2boot: $(APP) src/platform_linux.cpp
+	$(CXX) $(AFLAGS) src/main.cpp src/platform_linux.cpp -o $@ $(LDFLAGS)
+
+# Cross-compiled: needs mingw-w64-gcc. The result has no DLLs to ship.
+img2boot.exe: $(APP) src/platform_windows.cpp src/windows.rc src/windows.manifest
+	$(MINGW)windres src/windows.rc build/windows.o
+	$(MINGW)g++ $(AFLAGS) src/main.cpp src/platform_windows.cpp build/windows.o -o $@ -static -s -lole32 -loleaut32 -lwindowscodecs -luuid
 
 build/boot.bin: boot/boot.asm build/kernel.bin
 	nasm -f bin -DKERNEL_SECTORS=$$(( ($$(stat -c %s build/kernel.bin) + 511) / 512 )) $< -o $@
@@ -15,13 +21,16 @@ build/boot.bin: boot/boot.asm build/kernel.bin
 build/kernel.bin: build/kernel.elf
 	objcopy -O binary $< $@
 
-build/kernel.elf: boot/kernel.ld build/entry.o build/kernel.o build/video.o
+build/kernel.elf: boot/kernel.ld build/entry.o build/kernel.o build/video.o build/audio.o
 	ld -m elf_i386 -nostdlib -z noexecstack --no-warn-rwx-segments -T $^ -o $@
 
 build/entry.o: boot/entry.asm | build
 	nasm -f elf32 $< -o $@
 
 build/kernel.o: boot/kernel.cpp boot/kernel.h boot/header.h | build
+	$(CXX) $(KFLAGS) -c $< -o $@
+
+build/audio.o: boot/audio.cpp boot/kernel.h boot/header.h | build
 	$(CXX) $(KFLAGS) -c $< -o $@
 
 # Only the video player needs SSE2; still images boot on any 686.
@@ -32,5 +41,5 @@ build:
 	mkdir -p $@
 
 clean:
-	rm -rf build img2boot
+	rm -rf build img2boot img2boot.exe
 .PHONY: clean

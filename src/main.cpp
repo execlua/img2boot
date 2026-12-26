@@ -1,6 +1,4 @@
 // img2boot: turn any image or video into a bootable BIOS disk image.
-#include <Magick++.h>
-
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -11,19 +9,22 @@
 #include <string>
 #include <vector>
 
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include "../boot/header.h"
+#include "platform.h"
 
 namespace fs = std::filesystem;
 
 // The boot sector and kernel are built first and baked into this program.
-asm(".section .rodata\n"
-    "boot_bin: .incbin \"build/boot.bin\"\n"
-    "kernel_bin: .incbin \"build/kernel.bin\"\n"
-    "kernel_bin_end: .byte 0\n"
-    ".previous\n");
+#ifdef _WIN32
+#define RODATA ".section .rdata,\"dr\"\n"
+#else
+#define RODATA ".section .rodata\n"
+#endif
+asm(RODATA
+    ".globl boot_bin\nboot_bin: .incbin \"build/boot.bin\"\n"
+    ".globl kernel_bin\nkernel_bin: .incbin \"build/kernel.bin\"\n"
+    ".globl kernel_bin_end\nkernel_bin_end: .byte 0\n"
+    ".text\n");
 extern "C" const char boot_bin[], kernel_bin[], kernel_bin_end[];
 
 constexpr uint32_t kSector = 512;
@@ -39,47 +40,7 @@ static void usage(FILE* f) {
           "  --run       boot the result in QEMU (at 1920x1080 unless --res is given)\n", f);
 }
 
-// Runs a program without a shell and streams its output.
-class Pipe {
-public:
-    explicit Pipe(std::vector<std::string> args) {
-        int fd[2];
-        if (pipe(fd)) throw std::runtime_error("pipe failed");
-        pid = fork();
-        if (pid < 0) throw std::runtime_error("fork failed");
-        if (!pid) {
-            dup2(fd[1], 1);
-            close(fd[0]);
-            close(fd[1]);
-            std::vector<char*> argv;
-            for (auto& a : args) argv.push_back(a.data());
-            argv.push_back(nullptr);
-            execvp(argv[0], argv.data());
-            _exit(127);
-        }
-        close(fd[1]);
-        file = fdopen(fd[0], "rb");
-    }
-    ~Pipe() { finish(); }
-    Pipe(const Pipe&) = delete;
-    size_t read(char* to, size_t n) { return fread(to, 1, n, file); }
-    int finish() {            // exit status; stops the program if it is still writing
-        if (file) {
-            fclose(file);
-            file = nullptr;
-            int st;
-            waitpid(pid, &st, 0);
-            status = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
-        }
-        return status;
-    }
-private:
-    pid_t pid;
-    FILE* file = nullptr;
-    int status = 0;
-};
-
-struct VideoInfo { bool video = false; unsigned num = 25, den = 1; };
+struct VideoInfo { bool video = false; unsigned num = 25, den = 1, audio_rate = 0; bool mono = false; };
 
 // Anything ffprobe finds at least two frames in counts as a video, GIFs included.
 static VideoInfo probe(const std::string& in) {
@@ -98,6 +59,16 @@ static VideoInfo probe(const std::string& in) {
     if (sscanf(field("avg_frame_rate="), "%u/%u", &num, &den) == 2 && num && den) v.num = num, v.den = den;
     if (double(v.num) / v.den > 60) v.num = 60, v.den = 1;
     if (double(v.num) / v.den < 5) v.num = 5, v.den = 1;
+    if (!v.video) return v;
+
+    Pipe a({"ffprobe", "-v", "quiet", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels",
+            "-of", "csv=p=0", "file:" + in});
+    std::string hz(64, 0);
+    hz.resize(a.read(hz.data(), hz.size()));
+    // Sound cards all handle these two; anything else becomes the closest relative.
+    int r = 0, channels = 0;
+    if (sscanf(hz.c_str(), "%d,%d", &r, &channels) >= 1 && r) v.audio_rate = r % 44100 == 0 ? 44100 : 48000;
+    v.mono = channels == 1;
     return v;
 }
 
@@ -162,26 +133,67 @@ static size_t write_video(const std::string& in, const VideoInfo& v, std::ofstre
     return written + index.size() * 4;
 }
 
-// Decodes a still image. Transparency becomes black.
-static std::vector<char> read_image(const std::string& in, uint32_t& width, uint32_t& height) {
-    std::vector<Magick::Image> frames;
-    Magick::readImages(&frames, in);
-    if (frames.empty()) throw std::runtime_error("no image in " + in);
-    Magick::Image img = frames.front();
-    img.autoOrient();
-    img.colorSpace(Magick::sRGBColorspace);
-    img.backgroundColor("black");
-    img.alphaChannel(Magick::RemoveAlphaChannel);
-    size_t w = img.columns(), h = img.rows();
-    if (w > kMaxSide || h > kMaxSide) throw std::runtime_error("image sides can be at most 32767 pixels");
+// Appends the sound as uncompressed 16-bit stereo, exactly as long as the video.
+static size_t write_audio(const std::string& in, const VideoInfo& v, std::ofstream& f, ImageHeader& hdr, size_t written) {
+    size_t at = (written + 127) & ~size_t(127);
+    std::vector<char> chunk(1 << 20);
+    f.write(chunk.data(), at - written);
+    // A multiple of 32 samples: sound cards want 128-byte steps.
+    size_t samples = size_t(double(hdr.frames) * v.den / v.num * v.audio_rate + 16) / 32 * 32;
+    size_t left = samples * 4;
+    if (at + left > kMaxData) throw std::runtime_error("video is over 3 GiB once packed; trim it or use a lower --res");
+    std::string filter = "aresample=async=1:first_pts=0";
+    if (v.mono) filter += ",pan=stereo|c0=c0|c1=c0";            // -ac 2 would make it quieter
+    Pipe p({"ffmpeg", "-nostdin", "-v", "error", "-i", "file:" + in, "-map", "0:a:0", "-af", filter,
+            "-ac", "2", "-ar", std::to_string(v.audio_rate), "-t", std::to_string(double(samples) / v.audio_rate + 1),
+            "-f", "s16le", "pipe:1"});
+    while (size_t n = left ? p.read(chunk.data(), std::min(left, chunk.size())) : 0) {
+        f.write(chunk.data(), n);
+        left -= n;
+    }
+    while (p.read(chunk.data(), chunk.size())) {}
+    if (p.finish()) throw std::runtime_error("ffmpeg could not convert the sound");
+    std::fill(chunk.begin(), chunk.end(), 0);
+    for (size_t n; left; left -= n) f.write(chunk.data(), n = std::min(left, chunk.size()));
+    hdr.audio = at;
+    hdr.audio_samples = samples;
+    hdr.audio_rate = v.audio_rate;
+    return at + samples * 4;
+}
 
-    size_t bytes = w * h * 3;
-    if (bytes > kMaxData) throw std::runtime_error("image is too big to fit in 32-bit memory");
-    std::vector<char> pixels(bytes);
-    img.write(0, 0, w, h, "RGB", Magick::CharPixel, pixels.data());
-    width = w;
-    height = h;
-    return pixels;
+// Reads the binary PPM image a converter program prints.
+static bool read_ppm(std::vector<std::string> command, std::vector<char>& rgb, uint32_t& w, uint32_t& h) {
+    Pipe p(std::move(command));
+    auto number = [&] {
+        unsigned v = 0;
+        char c;
+        while (p.read(&c, 1) == 1 && c >= '0' && c <= '9') v = v * 10 + (c - '0');
+        return v;
+    };
+    char magic[3];
+    if (p.read(magic, 3) != 3 || memcmp(magic, "P6\n", 3)) return false;
+    w = number();
+    h = number();
+    if (number() != 255 || !w || !h) return false;
+    if (w > kMaxSide || h > kMaxSide || size_t(w) * h * 3 > kMaxData) return true;   // reported by the caller
+    rgb.resize(size_t(w) * h * 3);
+    return p.read(rgb.data(), rgb.size()) == rgb.size() && !p.finish();
+}
+
+// Decodes a still image to packed R,G,B. Transparency becomes black.
+static std::vector<char> read_image(const std::string& in, uint32_t& w, uint32_t& h) {
+    std::vector<char> rgb;
+    std::string full = fs::absolute(in).string();       // cannot be mistaken for an option
+    bool ok = system_image(full, rgb, w, h);
+    for (auto& magick : magick_names())
+        ok = ok || read_ppm({magick, full + "[0]", "-auto-orient", "-colorspace", "sRGB", "-background", "black",
+                             "-alpha", "remove", "-alpha", "off", "-depth", "8", "ppm:-"}, rgb, w, h);
+    ok = ok || read_ppm({"ffmpeg", "-nostdin", "-v", "error", "-i", "file:" + in, "-frames:v", "1", "-vf",
+                         "format=gbrap,premultiply=inplace=1,format=rgb24", "-c:v", "ppm", "-f", "image2pipe", "pipe:1"}, rgb, w, h);
+    if (!ok) throw std::runtime_error("could not read " + in + "\n  " + kInstallHint);
+    if (w > kMaxSide || h > kMaxSide) throw std::runtime_error("image sides can be at most 32767 pixels");
+    if (size_t(w) * h * 3 > kMaxData) throw std::runtime_error("image is too big to fit in 32-bit memory");
+    return rgb;
 }
 
 int main(int argc, char** argv) try {
@@ -233,8 +245,8 @@ int main(int argc, char** argv) try {
     size_t bytes;
     if (VideoInfo v = probe(in); v.video) {
         bytes = write_video(in, v, f, hdr);
+        if (v.audio_rate) bytes = write_audio(in, v, f, hdr, bytes);
     } else {
-        Magick::InitializeMagick(argv[0]);
         std::vector<char> pixels = read_image(in, hdr.width, hdr.height);
         bytes = pixels.size();
         f.write(pixels.data(), bytes);
@@ -256,6 +268,7 @@ int main(int argc, char** argv) try {
     fs::rename(part, out);
     printf("%s: %ux%u, ", out.c_str(), hdr.width, hdr.height);
     if (hdr.frames) printf("%u frames at %.4g fps, ", hdr.frames, 1e9 / hdr.period_ns);
+    if (hdr.audio_samples) printf("%.4g kHz sound, ", hdr.audio_rate / 1e3);
     printf("%zu MiB\n", total >> 20);
 
     if (run) {
@@ -266,10 +279,15 @@ int main(int argc, char** argv) try {
         std::string vga = "VGA,vgamem_mb=64,refresh_rate=30000,xres=" + std::to_string(res_w ? res_w : 1920) +
                           ",yres=" + std::to_string(res_h ? res_h : 1080);
         std::string mem = std::to_string(std::min<size_t>(3072, 256 + (bytes >> 20) * 5 / 4)) + "M";
-        const char* kvm = access("/dev/kvm", R_OK | W_OK) == 0 ? "kvm" : "tcg";
-        execlp("qemu-system-x86_64", "qemu-system-x86_64", "-accel", kvm, "-m", mem.c_str(),
-               "-vga", "none", "-device", vga.c_str(), "-drive", drive.c_str(), (char*)nullptr);
-        throw std::runtime_error("could not start qemu-system-x86_64 (pacman -S qemu-desktop)");
+        std::vector<std::string> cmd{qemu_program(), "-accel", qemu_accel(), "-m", mem, "-vga", "none",
+                                     "-device", vga, "-drive", drive};
+        if (hdr.audio_samples)
+            for (std::string a : {std::string("-audiodev"), qemu_audio() + ",id=snd", std::string("-device"),
+                                  std::string("intel-hda"), std::string("-device"), std::string("hda-output,audiodev=snd")})
+                cmd.push_back(a);
+        int status = run_program(cmd);
+        if (status == 127) throw std::runtime_error("could not start qemu-system-x86_64; is QEMU installed?");
+        return status;
     }
     return 0;
 } catch (const std::exception& e) {

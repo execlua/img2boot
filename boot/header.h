@@ -14,4 +14,7 @@ struct ImageHeader {
     uint32_t frames;
     uint32_t period_ns;       // time per frame
     uint32_t index;           // byte position of the offset table
+    uint32_t audio;           // byte position of 16-bit stereo sound, 128-byte aligned
+    uint32_t audio_samples;   // as long as the video; 0 = silent
+    uint32_t audio_rate;      // 44100 or 48000
 };

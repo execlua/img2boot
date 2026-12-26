@@ -1,0 +1,32 @@
+name: build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git nasm mingw-w64-gcc python
+      - uses: actions/checkout@v4
+      - run: make LDFLAGS="-static -s" img2boot img2boot.exe
+      - run: python3 tests/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zips
+          path: dist/*.zip
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zips
+      - run: choco install ffmpeg qemu -y --no-progress
+      - shell: pwsh
+        run: |
+          Expand-Archive (Get-Item *windows*.zip) app
+          $exe = (Get-ChildItem app -Recurse -Filter img2boot.exe).FullName
+          $env:PYTHONUTF8 = 1
+          python tests/windows.py $exe
