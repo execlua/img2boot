@@ -185,11 +185,15 @@ static std::vector<char> read_image(const std::string& in, uint32_t& w, uint32_t
     std::vector<char> rgb;
     std::string full = fs::absolute(in).string();       // cannot be mistaken for an option
     bool ok = system_image(full, rgb, w, h);
+    auto ffmpeg = [&] {
+        ok = ok || read_ppm({"ffmpeg", "-nostdin", "-v", "error", "-i", "file:" + in, "-frames:v", "1", "-vf",
+                             "format=gbrap,premultiply=inplace=1,format=rgb24", "-c:v", "ppm", "-f", "image2pipe", "pipe:1"}, rgb, w, h);
+    };
+    if (prefer_ffmpeg()) ffmpeg();
     for (auto& magick : magick_names())
         ok = ok || read_ppm({magick, full + "[0]", "-auto-orient", "-colorspace", "sRGB", "-background", "black",
                              "-alpha", "remove", "-alpha", "off", "-depth", "8", "ppm:-"}, rgb, w, h);
-    ok = ok || read_ppm({"ffmpeg", "-nostdin", "-v", "error", "-i", "file:" + in, "-frames:v", "1", "-vf",
-                         "format=gbrap,premultiply=inplace=1,format=rgb24", "-c:v", "ppm", "-f", "image2pipe", "pipe:1"}, rgb, w, h);
+    ffmpeg();
     if (!ok) throw std::runtime_error("could not read " + in + "\n  " + kInstallHint);
     if (w > kMaxSide || h > kMaxSide) throw std::runtime_error("image sides can be at most 32767 pixels");
     if (size_t(w) * h * 3 > kMaxData) throw std::runtime_error("image is too big to fit in 32-bit memory");

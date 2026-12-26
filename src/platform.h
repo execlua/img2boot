@@ -25,6 +25,7 @@ bool system_image(const std::string& file, std::vector<char>& rgb, uint32_t& w, 
 
 // Command line that starts ImageMagick, by order of preference.
 std::vector<std::string> magick_names();
+bool prefer_ffmpeg();         // try ffmpeg before ImageMagick for still images?
 
 std::string qemu_program();
 std::string qemu_accel();
