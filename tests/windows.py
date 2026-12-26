@@ -21,10 +21,13 @@ def pack(name, **kw):
     return struct.unpack("<13I", data[512:564]), data[1 << 20:]
 
 
+failed = []
+
+
 def check(label, ok):
     print(("ok    " if ok else "FAIL  ") + label, flush=True)
     if not ok:
-        sys.exit(1)
+        failed.append(label)
 
 
 picture = ["-f", "lavfi", "-i", "testsrc2=s=600x800", "-frames:v", "1"]
@@ -39,6 +42,10 @@ for ext in ("jpg", "bmp", "gif", "tiff", "webp"):
     hdr, data = pack("p." + ext)
     worst = sum(abs(a - b) for a, b in zip(data[:len(want)], want)) / len(want)
     check(f"{ext}: mean difference {worst:.1f}", hdr[1:3] == (600, 800) and hdr[7] == 0 and worst < 25)
+
+ffmpeg(*picture, "-pix_fmt", "rgb24", "rgb.tiff")
+hdr, data = pack("rgb.tiff", env=no_tools)
+check("RGB tiff, without ffmpeg", data[:len(want)] == want)
 
 ffmpeg("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-f", "lavfi", "-i", "aevalsrc=random(0)-0.5|random(1)-0.5:s=48000:d=4",
        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "flac", "-sample_fmt", "s16", "v.mkv")
@@ -57,3 +64,4 @@ time.sleep(20)
 running = "qemu-system-x86_64.exe" in subprocess.run(["tasklist"], capture_output=True, text=True).stdout
 check("--run starts QEMU and it keeps running", running and p.poll() is None)
 subprocess.run(["taskkill", "/F", "/IM", "qemu-system-x86_64.exe"], stdout=subprocess.DEVNULL)
+sys.exit(1 if failed else 0)

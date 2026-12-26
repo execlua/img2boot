@@ -103,15 +103,21 @@ bool system_image(const std::string& file, std::vector<char>& rgb, uint32_t& w, 
         return false;
 
     // Photos may be stored sideways with a note saying which way is up.
-    unsigned turn = 1;
     Com<IWICMetadataQueryReader> meta;
-    if (SUCCEEDED(frame->GetMetadataQueryReader(&meta.p)))
-        for (const wchar_t* key : {L"/app1/ifd/{ushort=274}", L"/ifd/{ushort=274}"}) {
-            PROPVARIANT v;
-            PropVariantInit(&v);
-            if (SUCCEEDED(meta->GetMetadataByName(key, &v)) && v.vt == VT_UI2) turn = v.uiVal;
-            PropVariantClear(&v);
-        }
+    if (FAILED(frame->GetMetadataQueryReader(&meta.p))) meta.p = nullptr;
+    auto tag = [&](const wchar_t* key) {
+        PROPVARIANT v;
+        PropVariantInit(&v);
+        unsigned value = 0;
+        if (meta.p && SUCCEEDED(meta->GetMetadataByName(key, &v)) && v.vt == VT_UI2) value = v.uiVal;
+        PropVariantClear(&v);
+        return value;
+    };
+    unsigned turn = tag(L"/app1/ifd/{ushort=274}");
+    if (!turn) turn = tag(L"/ifd/{ushort=274}");
+
+    // Windows gets the colours of YCbCr TIFFs wrong unless they are JPEG-compressed.
+    if (tag(L"/ifd/{ushort=262}") == 6 && tag(L"/ifd/{ushort=259}") != 7) return false;
     static const int kTurns[] = {0, 8, 2, 16, 8 | 3, 1, 8 | 1, 3};   // rotate 90° steps | 8 mirror | 16 flip
     int how = turn >= 1 && turn <= 8 ? kTurns[turn - 1] : 0;
 
