@@ -1,0 +1,45 @@
+// Shared between the kernel's still-image and video code.
+#pragma once
+#include "header.h"
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+
+struct __attribute__((packed)) ModeInfo {
+    u16 attr; u8 win[14]; u16 pitch, w, h; u8 cw, ch, planes, bpp, banks, model, bank_kb, pages, res;
+    u8 rs, rp, gs, gp, bs, bp, xs, xp, dc;
+    u32 fb, off; u16 offsz;
+    u16 lin_pitch; u8 lin_bpages, lin_ipages, lrs, lrp, lgs, lgp, lbs, lbp, lxs, lxp;
+    u8 rest[194];
+};
+extern ModeInfo mi;   // the active screen mode
+
+// Input pixels covered by one output pixel, with weights summing to kOne.
+struct Span { u32 start, count; u16* weight; };
+constexpr u32 kOne = 1 << 14;
+Span* make_spans(u32 src, u32 dst, u32& most);
+
+struct Rect { u32 x, y, w, h; };
+Rect fit(u32 iw, u32 ih);          // largest centred, unstretched area on screen
+void clear_bars(const Rect& r);
+
+extern "C" void* memcpy(void* d, const void* s, unsigned long n);
+extern "C" void* memset(void* d, int v, unsigned long n);
+void* alloc(u32 bytes);            // 16-byte aligned, never freed
+[[noreturn]] void die(const char* msg);
+
+static inline void outb(u16 p, u8 v) { asm volatile("outb %0,%1" : : "a"(v), "Nd"(p)); }
+static inline u8 inb(u16 p) { u8 v; asm volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
+// a*b/c with a 64-bit intermediate
+static inline u32 muldiv(u32 a, u32 b, u32 c) {
+    u32 q, hi;
+    asm("mull %3; divl %4" : "=&a"(q), "=&d"(hi) : "0"(a), "r"(b), "r"(c) : "cc");
+    return q;
+}
+static inline u32 min(u32 a, u32 b) { return a < b ? a : b; }
+static inline u32 max(u32 a, u32 b) { return a > b ? a : b; }
+
+void check_video_cpu();
+[[noreturn]] void play(const ImageHeader& hdr, const u8* data);

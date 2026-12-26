@@ -1,0 +1,36 @@
+# Order: kernel -> 512-byte boot sector (needs the kernel size) -> img2boot
+CXX    ?= g++
+KFLAGS := -m32 -march=i686 -O2 -std=c++20 -Wall -Wextra -ffreestanding -fno-pic -fno-pie \
+          -fno-stack-protector -fno-exceptions -fno-rtti -fno-asynchronous-unwind-tables \
+          -fno-threadsafe-statics -fcf-protection=none  --param=min-pagesize=0
+MAGICK_CFLAGS := $(shell pkg-config --cflags Magick++)
+MAGICK_LIBS   := $(shell pkg-config --libs Magick++)
+
+img2boot: src/main.cpp boot/header.h build/boot.bin build/kernel.bin
+	$(CXX) -O2 -std=c++20 -Wall -Wextra $(MAGICK_CFLAGS) src/main.cpp -o $@ $(MAGICK_LIBS)
+
+build/boot.bin: boot/boot.asm build/kernel.bin
+	nasm -f bin -DKERNEL_SECTORS=$$(( ($$(stat -c %s build/kernel.bin) + 511) / 512 )) $< -o $@
+
+build/kernel.bin: build/kernel.elf
+	objcopy -O binary $< $@
+
+build/kernel.elf: boot/kernel.ld build/entry.o build/kernel.o build/video.o
+	ld -m elf_i386 -nostdlib -z noexecstack --no-warn-rwx-segments -T $^ -o $@
+
+build/entry.o: boot/entry.asm | build
+	nasm -f elf32 $< -o $@
+
+build/kernel.o: boot/kernel.cpp boot/kernel.h boot/header.h | build
+	$(CXX) $(KFLAGS) -c $< -o $@
+
+# Only the video player needs SSE2; still images boot on any 686.
+build/video.o: boot/video.cpp boot/kernel.h boot/header.h | build
+	$(CXX) $(KFLAGS) -O3 -msse2 -mincoming-stack-boundary=2 -c $< -o $@
+
+build:
+	mkdir -p $@
+
+clean:
+	rm -rf build img2boot
+.PHONY: clean

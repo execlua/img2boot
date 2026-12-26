@@ -1,0 +1,4 @@
+/build/
+/img2boot
+*.img
+*.img.part
