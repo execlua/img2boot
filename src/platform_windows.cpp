@@ -2,9 +2,11 @@
 #include "platform.h"
 
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 #include <windows.h>
+#include <mmsystem.h>
 #include <wincodec.h>
 
 const char* const kInstallHint = "videos need ffmpeg (winget install Gyan.FFmpeg, then open a new terminal); "
@@ -84,8 +86,29 @@ template <class T> struct Com {
     T* operator->() { return p; }
 };
 
+// Windows gets the colours of YCbCr TIFFs wrong, without an error, unless they are
+// JPEG-compressed. Its metadata reader does not reveal them, so look in the file.
+static bool misread_tiff(const std::string& file) {
+    std::ifstream f(std::filesystem::path(file), std::ios::binary);
+    unsigned char b[12] = {};
+    f.read((char*)b, 8);
+    bool little = b[0] == 'I' && b[1] == 'I' && b[2] == 42, big = b[0] == 'M' && b[1] == 'M' && b[3] == 42;
+    if (!f || (!little && !big)) return false;
+    auto u16 = [&](int i) { return unsigned(little ? b[i] | b[i + 1] << 8 : b[i] << 8 | b[i + 1]); };
+    uint32_t directory = little ? u16(4) | u16(6) << 16 : u16(4) << 16 | u16(6);
+    f.seekg(directory);
+    f.read((char*)b, 2);
+    unsigned compression = 1, colours = 0;
+    for (unsigned n = f ? u16(0) : 0; n && f.read((char*)b, 12); n--) {
+        if (u16(0) == 259) compression = u16(8);
+        if (u16(0) == 262) colours = u16(8);
+    }
+    return colours == 6 && compression != 7;
+}
+
 // Windows Imaging Component: PNG, JPEG, BMP, GIF, TIFF, ICO and installed extras.
 bool system_image(const std::string& file, std::vector<char>& rgb, uint32_t& w, uint32_t& h) {
+    if (misread_tiff(file)) return false;
     static HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     (void)com;
     Com<IWICImagingFactory> wic;
@@ -115,9 +138,6 @@ bool system_image(const std::string& file, std::vector<char>& rgb, uint32_t& w, 
     };
     unsigned turn = tag(L"/app1/ifd/{ushort=274}");
     if (!turn) turn = tag(L"/ifd/{ushort=274}");
-
-    // Windows gets the colours of YCbCr TIFFs wrong unless they are JPEG-compressed.
-    if (tag(L"/ifd/{ushort=262}") == 6 && tag(L"/ifd/{ushort=259}") != 7) return false;
     static const int kTurns[] = {0, 8, 2, 16, 8 | 3, 1, 8 | 1, 3};   // rotate 90° steps | 8 mirror | 16 flip
     int how = turn >= 1 && turn <= 8 ? kTurns[turn - 1] : 0;
 
@@ -155,4 +175,5 @@ std::string qemu_program() {
     return "C:\\Program Files\\qemu\\qemu-system-x86_64.exe";
 }
 std::string qemu_accel() { return "tcg"; }
-std::string qemu_audio() { return "dsound"; }
+// QEMU refuses to start with "dsound" on a PC without a sound device.
+std::string qemu_audio() { return waveOutGetNumDevs() ? "dsound" : "none"; }

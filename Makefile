@@ -13,7 +13,7 @@ img2boot: $(APP) src/platform_linux.cpp
 # Cross-compiled: needs mingw-w64-gcc. The result has no DLLs to ship.
 img2boot.exe: $(APP) src/platform_windows.cpp src/windows.rc src/windows.manifest
 	$(MINGW)windres src/windows.rc build/windows.o
-	$(MINGW)g++ $(AFLAGS) src/main.cpp src/platform_windows.cpp build/windows.o -o $@ -static -s -lole32 -loleaut32 -lwindowscodecs -luuid
+	$(MINGW)g++ $(AFLAGS) src/main.cpp src/platform_windows.cpp build/windows.o -o $@ -static -s -lole32 -loleaut32 -lwindowscodecs -luuid -lwinmm
 
 build/boot.bin: boot/boot.asm build/kernel.bin
 	nasm -f bin -DKERNEL_SECTORS=$$(( ($$(stat -c %s build/kernel.bin) + 511) / 512 )) $< -o $@
