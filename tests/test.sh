@@ -102,7 +102,7 @@ check "failed runs leave nothing behind" eval '! ls *.img *.part > /dev/null 2>&
 # 3x2 pixels: red green blue / white black grey
 printf '\377\0\0\0\377\0\0\0\377\377\377\377\0\0\0\200\200\200' > raw
 { printf 'P6\n3 2\n255\n'; cat raw; } > tiny.ppm
-{ printf 'P6\n64 64\n255\n'; solid 4096 'xyz' | tr xyz '\377\200\0'; } > orange.ppm
+{ printf 'P6\n64 64\n255\n'; solid 4096 'xyz' | LC_ALL=C tr xyz '\377\200\000'; } > orange.ppm   # LC_ALL=C: Apple's tr wants valid text otherwise
 if $magick; then
     im=magick; have magick || im=convert
     $im tiny.ppm tiny.png
@@ -180,7 +180,8 @@ else
         pack green.mkv --scale stretch -o green.img
         check "video boots and plays" boot_shows green.img "32 192 64" \
             -audiodev "wav,id=snd,path=$tmp/out.wav" -device intel-hda -device hda-output,audiodev=snd
-        loud=$(tr -d '\0' < out.wav 2> /dev/null | wc -c | tr -d ' ')
+        loud=$(LC_ALL=C tr -d '\000' < out.wav 2>> log | wc -c | tr -d ' ')
+        echo "recorded $(wc -c < out.wav 2> /dev/null) bytes, $loud of them not silent" >> log
         check "the booted PC plays sound" [ "${loud:-0}" -gt 100000 ]
     fi
     if $magick && { $mac || [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; } && [ -z "$NO_WINDOW" ]; then
