@@ -54,7 +54,8 @@ jobs:
       - run: |
           cd img2boot-macos-universal
           xattr -w com.apple.quarantine "0081;00000000;Safari;" img2boot
-          xattr -d com.apple.quarantine img2boot
+          xattr -dr com.apple.quarantine .
+          ! xattr img2boot | grep quarantine
           ./img2boot --help
   # Homebrew would compile ffmpeg and QEMU for an hour here, so only the basics.
   macos-intel:

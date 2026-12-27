@@ -36,11 +36,25 @@ macOS, with [Homebrew](https://brew.sh). Works on Apple silicon and Intel:
 brew install imagemagick ffmpeg qemu
 ```
 
-The Mac app isn't signed by Apple, so macOS blocks it at first. Allow it from the unpacked folder:
+**If macOS says it can't open img2boot:** the app isn't signed by Apple, so macOS puts downloaded copies in quarantine. Go to the unpacked folder:
 
 ```bash
-xattr -d com.apple.quarantine img2boot
+cd ~/Downloads/img2boot-macos-universal
 ```
+
+Take it out of quarantine:
+
+```bash
+xattr -dr com.apple.quarantine .
+```
+
+Then it runs normally:
+
+```bash
+./img2boot --help
+```
+
+You only need to do this once per download. Without the terminal: try to run it once, then go to System Settings > Privacy & Security and click Open Anyway.
 
 Windows, then open a new terminal:
 
