@@ -1,3 +1,4 @@
+// Linux and macOS.
 #include "platform.h"
 
 #include <cstdio>
@@ -6,10 +7,17 @@
 #include <iostream>
 #include <stdexcept>
 
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+const char* const kInstallHint = "images need imagemagick, videos need ffmpeg (brew install imagemagick ffmpeg)";
+#else
 const char* const kInstallHint = "images need imagemagick, videos need ffmpeg (sudo pacman -S imagemagick ffmpeg)";
+#endif
 
 [[noreturn]] static void exec(std::vector<std::string>& args) {
     std::vector<char*> argv;
@@ -66,7 +74,19 @@ void setup_console() {}
 bool read_line(std::string& line) { return bool(std::getline(std::cin, line)); }
 
 std::string qemu_program() { return "qemu-system-x86_64"; }
+#ifdef __APPLE__
+// Only Intel Macs can run PC code directly; Apple silicon has to emulate it.
+std::string qemu_accel() {
+#ifdef __x86_64__
+    int on = 0;
+    size_t size = sizeof on;
+    if (!sysctlbyname("kern.hv_support", &on, &size, nullptr, 0) && on) return "hvf";
+#endif
+    return "tcg";
+}
+#else
 std::string qemu_accel() { return access("/dev/kvm", R_OK | W_OK) == 0 ? "kvm" : "tcg"; }
+#endif
 
 // Whichever sound system is running here and QEMU supports.
 std::string qemu_audio() {
@@ -78,6 +98,7 @@ std::string qemu_audio() {
     auto usable = [&](const char* name, const std::string& path) {
         return known.find("\n" + std::string(name) + "\n") != std::string::npos && std::filesystem::exists(path);
     };
+    if (usable("coreaudio", "/")) return "coreaudio";
     if (usable("pipewire", run + "/pipewire-0")) return "pipewire";
     if (usable("pa", run + "/pulse/native")) return "pa";
     if (usable("alsa", "/dev/snd")) return "alsa";

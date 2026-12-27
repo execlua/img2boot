@@ -1,10 +1,13 @@
-"""Makes the release zips in dist/ from the built programs."""
+"""Makes the release zips in dist/ from the built programs. Usage: package.py [linux windows macos]"""
 import os
+import sys
 import zipfile
 
 os.makedirs("dist", exist_ok=True)
-for system, program in (("linux", "img2boot"), ("windows", "img2boot.exe")):
-    name = f"img2boot-{system}-x86_64"
+programs = {"linux": ("img2boot", "x86_64"), "windows": ("img2boot.exe", "x86_64"), "macos": ("img2boot", "universal")}
+for system in sys.argv[1:] or ("linux", "windows"):
+    program, cpu = programs[system]
+    name = f"img2boot-{system}-{cpu}"
     with zipfile.ZipFile(f"dist/{name}.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for file in (program, "README.md", "LICENSE"):
             info = zipfile.ZipInfo.from_file(file, f"{name}/{file}")

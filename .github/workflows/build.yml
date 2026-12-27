@@ -15,6 +15,43 @@ jobs:
         with:
           name: zips
           path: dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boot-code
+          path: build/*.bin
+  # The boot code comes from the Linux build, so every download contains the same one.
+  macos:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: boot-code
+          path: build
+      - run: make -o build/boot.bin -o build/kernel.bin img2boot
+      - run: lipo -info img2boot && codesign -v img2boot
+      - run: python3 tests/package.py macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zip-macos
+          path: dist/*.zip
+  macos-test:
+    needs: macos
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zip-macos
+      - run: unzip img2boot-macos-universal.zip
+      - run: tests/test.sh img2boot-macos-universal/img2boot      # with nothing installed
+      - run: brew install imagemagick ffmpeg qemu
+      - run: tests/test.sh img2boot-macos-universal/img2boot
   windows:
     needs: build
     runs-on: windows-latest

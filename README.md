@@ -16,17 +16,30 @@ A 1200x1600 image on a 1280x720 screen:
 
 ## Download
 
-Get the zip for Linux or Windows (64-bit) from the [releases page](https://github.com/execlua/img2boot/releases) and unpack it. There is nothing to install for the app itself, but it uses these:
+Get the zip for Linux, macOS or Windows (64-bit) from the [releases page](https://github.com/execlua/img2boot/releases) and unpack it. There is nothing to install for the app itself, but it uses these:
 
 | | Images | Videos | `--run` |
 | --- | --- | --- | --- |
 | **Linux** | ImageMagick | ffmpeg | QEMU |
+| **macOS 11+** | ImageMagick | ffmpeg | QEMU |
 | **Windows 10/11** | built in | ffmpeg | QEMU |
 
 Arch Linux:
 
 ```bash
 sudo pacman -S --needed imagemagick ffmpeg qemu-desktop
+```
+
+macOS, with [Homebrew](https://brew.sh). Works on Apple silicon and Intel:
+
+```bash
+brew install imagemagick ffmpeg qemu
+```
+
+The Mac app isn't signed by Apple, so macOS blocks it at first. Allow it from the unpacked folder:
+
+```bash
+xattr -d com.apple.quarantine img2boot
 ```
 
 Windows, then open a new terminal:
@@ -85,6 +98,26 @@ Write the image to the whole stick (`sdX`, not `sdX1`):
 sudo dd if=photo.img of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
+### macOS
+
+Find your USB stick:
+
+```bash
+diskutil list external physical
+```
+
+Unmount it, then write the image to it (`diskN` is the stick, `rdiskN` is a faster way to the same one):
+
+```bash
+diskutil unmountDisk /dev/diskN
+```
+
+```bash
+sudo dd if=photo.img of=/dev/rdiskN bs=4m
+```
+
+macOS then says it can't read the disk. That's normal: choose Eject.
+
 ### Windows
 
 Open the `.img` in [Rufus](https://rufus.ie) and write it in DD mode if it asks. Windows may offer to format the stick afterwards: say no.
@@ -113,7 +146,7 @@ Tested on an ASUS X54C: images, video and sound all worked.
 | [`boot/kernel.cpp`](boot/kernel.cpp) | Loads the data into RAM, picks a VESA mode, scales and draws the image |
 | [`boot/video.cpp`](boot/video.cpp) | Decodes JPEG frames and plays them on time |
 | [`boot/audio.cpp`](boot/audio.cpp) | Intel HD Audio and AC'97 sound drivers |
-| [`src/main.cpp`](src/main.cpp) | The app itself, for Linux and Windows. Converts the input and writes the `.img` |
+| [`src/main.cpp`](src/main.cpp) | The app itself, for Linux, macOS and Windows. Converts the input and writes the `.img` |
 
 `make` builds the kernel first, then the boot sector, and embeds both in the app. Images are stored as raw pixels at full resolution, and videos as a series of JPEG frames followed by the uncompressed sound. The picture follows the sound card's position, so the two stay in sync.
 
@@ -129,6 +162,19 @@ make
 ```bash
 sudo pacman -S --needed mingw-w64-gcc
 make img2boot.exe
+```
+
+On macOS:
+
+```bash
+brew install nasm x86_64-elf-gcc
+make
+```
+
+To test everything on Linux or macOS:
+
+```bash
+tests/test.sh
 ```
 
 ## License
