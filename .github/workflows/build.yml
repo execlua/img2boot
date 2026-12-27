@@ -38,19 +38,35 @@ jobs:
           path: dist/*.zip
   macos-test:
     needs: macos
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: zip-macos
       - run: unzip img2boot-macos-universal.zip
-      - run: tests/test.sh img2boot-macos-universal/img2boot      # with nothing installed
       - run: brew install imagemagick ffmpeg qemu
+      - run: tests/test.sh img2boot-macos-universal/img2boot
+      # The Intel half of the program, through Rosetta.
+      - run: NO_WINDOW=1 arch -x86_64 /bin/bash tests/test.sh img2boot-macos-universal/img2boot
+      # Downloaded files are blocked until the command from the README is used.
+      - run: |
+          cd img2boot-macos-universal
+          xattr -w com.apple.quarantine "0081;00000000;Safari;" img2boot
+          xattr -d com.apple.quarantine img2boot
+          ./img2boot --help
+  # Homebrew would compile ffmpeg and QEMU for an hour here, so only the basics.
+  macos-intel:
+    needs: macos
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zip-macos
+      - run: unzip img2boot-macos-universal.zip
       - run: tests/test.sh img2boot-macos-universal/img2boot
   windows:
     needs: build
