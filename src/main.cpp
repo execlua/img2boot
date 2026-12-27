@@ -90,16 +90,22 @@ static std::vector<char> crop(const std::vector<char>& in, uint32_t& w, uint32_t
     return out;
 }
 
-// Finds black bars from the summed brightness of each pixel over `frames` pictures.
+// Summed over all pictures looked at: how bright a pixel is, and its strongest colour.
+struct Light { uint32_t luma = 0, peak = 0; };
+struct Level { double luma = 0, peak = 0; };        // the same, averaged over a row or column
+
+// Finds black bars from the light of each pixel over `frames` pictures.
 // Averaging whole rows and columns over time ignores the noise compression leaves.
-static void find_bars(const std::vector<uint32_t>& sum, uint32_t w, uint32_t h, unsigned frames, Edit& e) {
-    // Length of the dark run at the start of a brightness profile.
-    auto dark = [](const std::vector<double>& level) {
+static void find_bars(const std::vector<Light>& sum, uint32_t w, uint32_t h, unsigned frames, Edit& e) {
+    // Length of the black run at the start of a profile. Blue has very little luma, so
+    // the peak has to be low too, but less strictly: compression smears colour into bars.
+    auto dark = [](const std::vector<Level>& at) {
         size_t n = 0;
-        while (n < level.size() && level[0] < 32 && level[n] < level[0] + 8) n++;
+        if (at[0].luma < 32 && at[0].peak < 48)
+            while (n < at.size() && at[n].luma < at[0].luma + 8 && at[n].peak < at[0].peak + 32) n++;
         return n;
     };
-    auto edges = [&](std::vector<double> level, uint32_t& from, uint32_t& to) {
+    auto edges = [&](std::vector<Level> level, uint32_t& from, uint32_t& to) {
         from = dark(level);
         std::reverse(level.begin(), level.end());
         to = level.size() - dark(level);
@@ -108,15 +114,14 @@ static void find_bars(const std::vector<uint32_t>& sum, uint32_t w, uint32_t h, 
         to = to == level.size() ? to : to & ~1u;
         if (from >= to) from = 0, to = level.size();
     };
+    auto add = [](Level& to, const Light& l, double pixels) { to.luma += l.luma / pixels; to.peak += l.peak / pixels; };
     uint32_t top, bottom, left, right;
-    std::vector<double> rows(h), columns(w);
-    for (size_t y = 0; y < h; y++) {
-        for (size_t x = 0; x < w; x++) rows[y] += sum[y * w + x];
-        rows[y] /= double(w) * frames;
-    }
+    std::vector<Level> rows(h), columns(w);
+    for (size_t y = 0; y < h; y++)
+        for (size_t x = 0; x < w; x++) add(rows[y], sum[y * w + x], double(w) * frames);
     edges(rows, top, bottom);
     for (size_t y = top; y < bottom; y++)
-        for (size_t x = 0; x < w; x++) columns[x] += sum[y * w + x] / (double(bottom - top) * frames);
+        for (size_t x = 0; x < w; x++) add(columns[x], sum[y * w + x], double(bottom - top) * frames);
     edges(columns, left, right);
     e.w = right - left;
     e.h = bottom - top;
@@ -213,11 +218,12 @@ static bool read_ppm(std::vector<std::string> command, std::vector<char>& rgb, u
     return rgb.empty() || !p.finish();
 }
 
-static void add_brightness(std::vector<uint32_t>& sum, const std::vector<char>& rgb) {
+static void add_light(std::vector<Light>& sum, const std::vector<char>& rgb) {
     sum.resize(rgb.size() / 3);
     for (size_t i = 0; i < sum.size(); i++) {
         auto c = [&](int k) { return (unsigned char)rgb[i * 3 + k]; };
-        sum[i] += (c(0) * 77 + c(1) * 150 + c(2) * 29) >> 8;
+        sum[i].luma += (c(0) * 77 + c(1) * 150 + c(2) * 29) >> 8;
+        sum[i].peak += std::max({c(0), c(1), c(2)});
     }
 }
 
@@ -235,10 +241,10 @@ static void find_video_bars(const std::string& in, Edit& e) {
     Pipe p({"ffmpeg", "-nostdin", "-v", "error", "-t", "120", "-i", "file:" + in, "-map", "0:v:0", "-vf",
             upright(e) + ",fps=2", "-c:v", "ppm", "-f", "image2pipe", "pipe:1"});
     std::vector<char> rgb;
-    std::vector<uint32_t> sum;
+    std::vector<Light> sum;
     uint32_t w = 0, h = 0;
     unsigned frames = 0;
-    while (read_ppm(p, rgb, w, h) && !rgb.empty()) add_brightness(sum, rgb), frames++;
+    while (read_ppm(p, rgb, w, h) && !rgb.empty()) add_light(sum, rgb), frames++;
     if (p.finish() || !frames) throw std::runtime_error("ffmpeg could not read the video");
     find_bars(sum, w, h, frames, e);
 }
@@ -372,8 +378,8 @@ int main(int argc, char** argv) try {
     } else {
         std::vector<char> pixels = rotate(read_image(in, hdr.width, hdr.height), hdr.width, hdr.height, edit.rotate);
         if (edit.auto_crop) {
-            std::vector<uint32_t> sum;
-            add_brightness(sum, pixels);
+            std::vector<Light> sum;
+            add_light(sum, pixels);
             find_bars(sum, hdr.width, hdr.height, 1, edit);
         }
         pixels = crop(pixels, hdr.width, hdr.height, edit);

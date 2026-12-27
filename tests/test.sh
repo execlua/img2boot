@@ -128,6 +128,13 @@ if $magick; then
     printf '\0\377\0\0\0\377' > cropped
     pack tiny.png --crop 2x1+1+0 --scale stretch --bars ff8800 -o a.img
     check "--crop, --scale and --bars" eval 'size_is a.img 0 2 1 && pixels_are a.img cropped && [ "$(field a.img 13)" = 2 ] && [ "$(field a.img 14)" = 16746496 ]'
+    orange() { solid $1 'xyz' | LC_ALL=C tr xyz '\377\200\000'; }
+    { printf 'P6\n40 40\n255\n'; orange 1200; solid 400 'xxy' | LC_ALL=C tr xy '\000\377'; } > blue.ppm
+    pack blue.ppm --crop auto -o a.img
+    check "--crop auto keeps blue edges" size_is a.img 0 40 40
+    { printf 'P6\n40 40\n255\n'; solid 400 'xxx' | LC_ALL=C tr x '\000'; orange 1200; } > black.ppm
+    pack black.ppm --crop auto -o a.img
+    check "--crop auto cuts black edges" size_is a.img 0 40 30
     pack tiny.png
     check "default output name" bootable tiny.img
     check "missing output folder is an error" refuses tiny.png -o nope/x.img
