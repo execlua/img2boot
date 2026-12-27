@@ -16,15 +16,24 @@
 namespace fs = std::filesystem;
 
 // The boot sector and kernel are built first and baked into this program.
-#ifdef _WIN32
+#if defined(_WIN32)
 #define RODATA ".section .rdata,\"dr\"\n"
+#elif defined(__APPLE__)
+#define RODATA ".section __TEXT,__const\n"
 #else
 #define RODATA ".section .rodata\n"
 #endif
+#ifdef __APPLE__              // C names start with _, and the linker may move
+#define SYM(name) "_" name    // symbols apart unless told they belong together
+#define SAME_BLOCK(name) ".alt_entry _" name "\n"
+#else
+#define SYM(name) name
+#define SAME_BLOCK(name)
+#endif
 asm(RODATA
-    ".globl boot_bin\nboot_bin: .incbin \"build/boot.bin\"\n"
-    ".globl kernel_bin\nkernel_bin: .incbin \"build/kernel.bin\"\n"
-    ".globl kernel_bin_end\nkernel_bin_end: .byte 0\n"
+    ".globl " SYM("boot_bin") "\n" SYM("boot_bin") ": .incbin \"build/boot.bin\"\n"
+    ".globl " SYM("kernel_bin") "\n" SYM("kernel_bin") ": .incbin \"build/kernel.bin\"\n"
+    ".globl " SYM("kernel_bin_end") "\n" SAME_BLOCK("kernel_bin_end") SYM("kernel_bin_end") ": .byte 0\n"
     ".text\n");
 extern "C" const char boot_bin[], kernel_bin[], kernel_bin_end[];
 
@@ -180,8 +189,13 @@ static void jpeg_dimensions(const std::vector<char>& d, uint32_t& w, uint32_t& h
 static bool read_ppm(Pipe& p, std::vector<char>& rgb, uint32_t& w, uint32_t& h) {
     auto number = [&] {
         unsigned v = 0;
-        char c;
-        while (p.read(&c, 1) == 1 && c >= '0' && c <= '9') v = v * 10 + (c - '0');
+        char c = 0;
+        bool more = p.read(&c, 1) == 1;
+        while (more && c == '#') {                              // ImageMagick copies the picture's comment here
+            while (more && c != '\n') more = p.read(&c, 1) == 1;
+            more = more && p.read(&c, 1) == 1;
+        }
+        for (; more && c >= '0' && c <= '9'; more = p.read(&c, 1) == 1) v = v * 10 + (c - '0');
         return v;
     };
     char magic[3];
@@ -236,6 +250,7 @@ static size_t write_video(const std::string& in, const VideoInfo& v, Edit e, std
     if (e.w) {
         filter += ",crop=" + std::to_string(e.w) + ":" + std::to_string(e.h);
         if (e.x >= 0) filter += ":" + std::to_string(e.x) + ":" + std::to_string(e.y);
+        filter += ":exact=1";                                   // or odd numbers get rounded
     }
     // Drop pixels the screen could not show anyway, but never enlarge here.
     std::string w = std::to_string(hdr.res_w ? hdr.res_w : 1920), h = std::to_string(hdr.res_h ? hdr.res_h : 1080);
@@ -255,7 +270,7 @@ static size_t write_video(const std::string& in, const VideoInfo& v, Edit e, std
         buf.insert(buf.end(), chunk.begin(), chunk.begin() + n);
         while (size_t len = jpeg_size(buf)) {
             if (index.size() == 1) jpeg_dimensions(buf, hdr.width, hdr.height);
-            f.write(buf.data(), len);
+            if (!f.write(buf.data(), len)) throw std::runtime_error("could not write the output; is the disk full?");
             written += len;
             if (written > kMaxData)
                 throw std::runtime_error("video is over 3 GiB once packed; trim it or use a lower --res");
@@ -348,6 +363,7 @@ int main(int argc, char** argv) try {
         ~Cleanup() { std::error_code e; fs::remove(path, e); }
     } cleanup{part};
     std::ofstream f(part, std::ios::binary | std::ios::trunc);
+    if (!f) throw std::runtime_error("could not write " + out + "; does the folder exist?");
     f.seekp(kPixelLba * kSector);
     size_t bytes;
     if (VideoInfo v = probe(in); v.video) {
@@ -389,7 +405,8 @@ int main(int argc, char** argv) try {
     if (o.run) {
         fflush(stdout);
         std::string drive = "if=virtio,format=raw,snapshot=on,file=";
-        for (char c : out) drive += c == ',' ? ",," : std::string(1, c);
+        // A full path, because QEMU takes "name: x.img" for a protocol.
+        for (char c : fs::absolute(out).string()) drive += c == ',' ? ",," : std::string(1, c);
         // 30 Hz: at higher rates QEMU's fake 4K monitor leaves its size out of the EDID.
         std::string vga = "VGA,vgamem_mb=64,refresh_rate=30000,xres=" + std::to_string(o.res_w ? o.res_w : 1920) +
                           ",yres=" + std::to_string(o.res_h ? o.res_h : 1080);

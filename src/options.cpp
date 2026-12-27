@@ -14,10 +14,10 @@ static Edit parse_crop(const std::string& area) {
     if (area == "none") return e;
     if (area == "auto") { e.auto_crop = true; return e; }
     char extra;
-    int n = sscanf(area.c_str(), "%5ux%5u+%5d+%5d%c", &e.w, &e.h, &e.x, &e.y, &extra);
     bool plain = area.find_first_not_of("0123456789x+") == std::string::npos;
-    bool centred = n == 2 && area.find('+') == std::string::npos;
-    if (!plain || !e.w || !e.h || !(centred || n == 4)) throw std::runtime_error("--crop wants auto, WxH or WxH+X+Y");
+    bool good = sscanf(area.c_str(), "%5ux%5u%c", &e.w, &e.h, &extra) == 2 ||
+                sscanf(area.c_str(), "%5ux%5u+%5d+%5d%c", &e.w, &e.h, &e.x, &e.y, &extra) == 4;
+    if (!plain || !good || !e.w || !e.h) throw std::runtime_error("--crop wants auto, WxH or WxH+X+Y");
     return e;
 }
 
