@@ -5,6 +5,8 @@ ifeq ($(shell uname),Darwin)
 KCXX   ?= x86_64-elf-g++
 CROSS  ?= x86_64-elf-
 APPLE  := -arch arm64 -arch x86_64 -mmacosx-version-min=11.0
+# The linker only signs the arm64 half. This needs no Apple account.
+SIGN    = codesign --force --sign - $@
 else
 KCXX   ?= $(CXX)
 endif
@@ -18,6 +20,7 @@ MINGW  ?= x86_64-w64-mingw32-
 
 img2boot: $(APP) src/platform_unix.cpp
 	$(CXX) $(AFLAGS) $(APPLE) $(SRC) src/platform_unix.cpp -o $@ $(LDFLAGS)
+	$(SIGN)
 
 # Cross-compiled: needs mingw-w64-gcc. The result has no DLLs to ship.
 img2boot.exe: $(APP) src/platform_windows.cpp src/windows.rc src/windows.manifest
